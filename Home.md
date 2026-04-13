@@ -6,12 +6,39 @@ Packyard is a self-hosted, authenticated artifact distribution platform for **Op
 
 ## Table of Contents
 
-1. [Problem Statement](#problem-statement)
-2. [Technical Research](#technical-research)
-3. [Design and Architecture Decisions](#design-and-architecture-decisions)
-4. [Architectural Overview](#architectural-overview)
-5. [C4 Architecture Diagrams](#c4-architecture-diagrams)
-6. [Implementation Goals](#implementation-goals)
+1. [Project Status](#project-status)
+2. [Problem Statement](#problem-statement)
+3. [Technical Research](#technical-research)
+4. [Design and Architecture Decisions](#design-and-architecture-decisions)
+5. [Architectural Overview](#architectural-overview)
+6. [C4 Architecture Diagrams](#c4-architecture-diagrams)
+7. [Implementation Goals](#implementation-goals)
+8. [Testing](#testing)
+
+---
+
+## Project Status
+
+| Epic | Scope | Status |
+|------|-------|--------|
+| 1 — Platform Foundation | Docker Compose stack, Traefik TLS, URL structure, GPG endpoint | ✅ Done |
+| 2 — Subscription Authentication | Auth service, forwardAuth, SQLite key store, component scope | ✅ Done |
+| 3 — Key Management API | CRUD admin API, structured errors, usage tracking | ✅ Done |
+| 4 — Promotion Pipeline | RustFS staging, RPM/DEB/OCI GitHub Actions promotion workflows | ✅ Done |
+| 5 — Hardening & CI | CI pipeline, integration tests, verify script, local dev docs | 🔄 In Progress |
+
+**Current branch:** `feat/ci-pipeline` — CI pipeline, integration test workflow, Apple Silicon arm64 fix, multi-arch aptly image, manual test plan.
+
+**Implemented and merged:**
+- Full Docker Compose stack with all services wired
+- Auth service with forwardAuth, component-scope enforcement (RPM bug fixed: `{component}/{year}/{os-arch}` path order), instant revocation
+- Admin API (create / list / inspect / revoke), idempotent revocation, structured error schema
+- Promotion workflows: `promote-rpm.yml`, `promote-deb.yml`, `promote-oci.yml`
+- CI: `ci.yml` (auth unit tests → Docker image builds), `integration.yml` (stack smoke test)
+- Multi-arch aptly image: `ghcr.io/no42-org/packyard-aptly` built via `build-aptly.yml` (linux/amd64 + linux/arm64)
+- `docker-compose.override.local.yml` — arm64 override swaps zot to `zot-linux-arm64`
+- `local-testing/verify.sh` — 12-check automated smoke test
+- Dependabot: npm, Go modules, GitHub Actions, Docker image pins
 
 ---
 
@@ -95,7 +122,7 @@ The auth service uses **SQLite in WAL mode** as the key store, with a pure-Go dr
 
 ### ADR-1: Traefik as TLS Terminator and Auth Gateway
 
-**Decision:** Use Traefik v3.3 as the single ingress point with ACME/Let's Encrypt TLS and forwardAuth middleware.
+**Decision:** Use Traefik 3.6 as the single ingress point with ACME/Let's Encrypt TLS and forwardAuth middleware.
 
 **Rationale:** Traefik's forwardAuth middleware enables clean separation between authentication logic (the Go auth service) and routing logic (Traefik). This avoids embedding auth in every backend service. ACME integration eliminates certificate management overhead on a single-VM deployment.
 
@@ -202,7 +229,7 @@ Internet
     │
     ▼ :443 (0.0.0.0)
 ┌─────────────────────────────────┐
-│           Traefik v3.3          │
+│         Traefik 3.6.12          │
 │   TLS termination (ACME/LE)     │
 │   forwardAuth middleware        │
 │   Access log: Authorization:    │
@@ -245,14 +272,16 @@ Internal (backend network only):
 
 | Service | Image | Role |
 |---------|-------|------|
-| `traefik` | traefik:v3.3 | Ingress, TLS, forwardAuth routing |
-| `auth` | ./auth (Go build) | Subscription key validation + admin API |
-| `rpm` | ./rpm (nginx) | RPM package + metadata serving |
-| `deb` | nginx:alpine | Aptly public data serving |
-| `aptly` | urpylka/aptly:1.6.2 | DEB repository management |
-| `zot` | ghcr.io/project-zot/zot-linux-amd64:v2.1.2 | OCI registry |
-| `rustfs` | rustfs/rustfs:latest | S3-compatible staging (loopback only) |
-| `static` | nginx:alpine | GPG public key endpoint |
+| `traefik` | `traefik:3.6.12` | Ingress, TLS, forwardAuth routing |
+| `auth` | `./auth` (Go 1.26 build) | Subscription key validation + admin API |
+| `rpm` | `./rpm` (nginx + createrepo_c) | RPM package + metadata serving |
+| `deb` | `nginx:alpine` | Aptly public data serving |
+| `aptly` | `ghcr.io/no42-org/packyard-aptly:1.6.2` | DEB repository management (multi-arch: amd64 + arm64) |
+| `zot` | `ghcr.io/project-zot/zot-linux-amd64:v2.1.2` | OCI registry (arm64: `zot-linux-arm64`) |
+| `rustfs` | `rustfs/rustfs:latest` | S3-compatible staging (loopback only) |
+| `rustfs-init` | `amazon/aws-cli:latest` | One-shot init: creates `staging` bucket |
+| `backup` | `keinos/sqlite3:latest` | Daily SQLite backup of the key store |
+| `static` | `nginx:alpine` | Public GPG/cosign key endpoint |
 
 ### Auth Flow (per request)
 
@@ -335,11 +364,11 @@ C4Container
     Person(ci, "GHA Pipeline")
 
     System_Boundary(packyard, "Packyard (Docker Compose on single VM)") {
-        Container(traefik, "Traefik", "v3.3", "TLS termination via ACME. Routes all inbound traffic. Applies forwardAuth middleware on authenticated routes. Admin entrypoint bound to 127.0.0.1:8443.")
-        Container(auth, "Auth Service", "Go 1.26 / chi v5", "Validates HTTP Basic Auth credentials. Enforces component scope against request path. Exposes key management admin API. Reads/writes SQLite on every request — no cache.")
+        Container(traefik, "Traefik", "3.6.12", "TLS termination via ACME. Routes all inbound traffic. Applies forwardAuth middleware on authenticated routes. Admin entrypoint bound to 127.0.0.1:8443.")
+        Container(auth, "Auth Service", "Go 1.26.2 / chi v5", "Validates HTTP Basic Auth credentials. Enforces component scope against request path. Exposes key management admin API. Reads/writes SQLite on every request — no cache.")
         ContainerDb(sqlite, "SQLite", "WAL mode", "Subscription key store. Single writer (MaxOpenConns=1). busy_timeout=5000ms.")
         Container(rpm, "RPM Server", "nginx + createrepo_c", "Serves RPM packages and yum repository metadata. Year-versioned paths: /rpm/{component}/meridian-{year}/{os}/{arch}/")
-        Container(aptly, "Aptly", "v1.6.2", "Manages DEB repository snapshots. Retains 2 most recent per component/year. Prune guard prevents deleting live snapshots.")
+        Container(aptly, "Aptly", "v1.6.2 (multi-arch)", "Manages DEB repository snapshots. Retains 2 most recent per component/year. Prune guard prevents deleting live snapshots. Custom image: ghcr.io/no42-org/packyard-aptly")
         Container(deb, "DEB Server", "nginx", "Serves Aptly public data. Path: /deb/{component}/dists/meridian-{year}/")
         Container(zot, "OCI Registry", "Zot v2.1.2", "OCI Distribution Spec v1. Multi-arch (x86_64 + ARM64). Path: /v2/{component}/meridian/")
         Container(rustfs, "RustFS", "S3-compatible", "Artifact staging bucket. Bound to 127.0.0.1:9000 — not reachable from public internet.")
@@ -371,9 +400,9 @@ Internal structure of the auth service — the most critical component in the sy
 C4Component
     title Component Diagram — Auth Service
 
-    Container(traefik, "Traefik", "v3.3", "Routes requests and calls forwardAuth")
+    Container(traefik, "Traefik", "3.6.12", "Routes requests and calls forwardAuth")
 
-    Container_Boundary(auth, "Auth Service (Go 1.26)") {
+    Container_Boundary(auth, "Auth Service (Go 1.26.2)") {
         Component(router, "HTTP Router", "chi v5", "Mounts forwardAuth handler at /auth and admin API routes at /admin/keys. Two separate route groups — public forwardAuth and loopback-only admin.")
         Component(forwardauth, "ForwardAuth Handler", "HTTP handler", "Parses Basic Auth header. Calls KeyStore.GetByValue. Validates key component scope against X-Forwarded-Uri path prefix. Calls KeyStore.IncrementUsage on success. Returns 200 (allow) / 401 (deny) / 503 (auth service error).")
         Component(adminapi, "Admin API Handler", "HTTP handler", "POST /keys — create key with label and component scope. GET /keys — list with optional filters. GET /keys/{id} — inspect detail. DELETE /keys/{id} — revoke.")
@@ -399,83 +428,82 @@ C4Component
 
 The project is structured as five epics, each delivering a vertically complete slice of functionality.
 
-### Epic 1 — Platform Foundation
+### Epic 1 — Platform Foundation ✅
 
 **Goal:** A running Docker Compose stack with Traefik TLS termination, correct URL structure for all three package formats, and a publicly accessible GPG key endpoint.
 
-| Story | Deliverable |
-|-------|-------------|
-| 1.1 | Docker Compose scaffold with Traefik v3.3 and ACME TLS |
-| 1.2 | GPG public key served at `/gpg-key.pub` (unauthenticated) |
-| 1.3 | Package serving URL structure (RPM/DEB/OCI path hierarchy) |
+| Story | Deliverable | Status |
+|-------|-------------|--------|
+| 1.1 | Docker Compose scaffold with Traefik 3.6 and ACME TLS | ✅ |
+| 1.2 | GPG public key served at `/gpg/meridian.asc` (unauthenticated) | ✅ |
+| 1.3 | Package serving URL structure (RPM/DEB/OCI path hierarchy) | ✅ |
 
-**Success:** `curl https://pkg.hzn.opennms.com/gpg-key.pub` returns the GPG public key. All backend URL paths resolve to the correct service.
+**Success:** `curl https://pkg.hzn.opennms.com/gpg/meridian.asc` returns the GPG public key. All backend URL paths resolve to the correct service.
 
 ---
 
-### Epic 2 — Subscription Authentication
+### Epic 2 — Subscription Authentication ✅
 
 **Goal:** Every package endpoint requires a valid subscription key. Invalid or missing credentials return HTTP 401. The admin API is isolated to loopback.
 
-| Story | Deliverable |
-|-------|-------------|
-| 2.1 | Go auth service scaffold with `KeyStore` interface + SQLite implementation |
-| 2.2 | forwardAuth endpoint: validates key value, checks component scope, increments usage |
-| 2.3 | Traefik middleware wiring — forwardAuth on all package routes; admin entrypoint on 127.0.0.1:8443 |
+| Story | Deliverable | Status |
+|-------|-------------|--------|
+| 2.1 | Go auth service scaffold with `KeyStore` interface + SQLite implementation | ✅ |
+| 2.2 | forwardAuth endpoint: validates key value, checks component scope, increments usage | ✅ |
+| 2.3 | Traefik middleware wiring — forwardAuth on all package routes; admin entrypoint on 127.0.0.1:8443 | ✅ |
+
+**Bug fixed:** RPM component extraction used wrong path segment index (`parts[2]` → `parts[1]`); actual URL format is `/rpm/{component}/{year}/{os-arch}/`, not `{os-arch}/{component}/...`.
 
 **Success:** `dnf install` with a valid Core key succeeds. The same key against a Minion path returns 401. Revoking the key takes effect on the next request.
 
 ---
 
-### Epic 3 — Key Management API
+### Epic 3 — Key Management API ✅
 
 **Goal:** The admin API provides full CRUD for subscription keys, with structured error responses and usage tracking.
 
-| Story | Deliverable |
-|-------|-------------|
-| 3.1 | `POST /keys` — create key with label and component scope |
-| 3.2 | `GET /keys` — list all keys with optional filter by component or label |
-| 3.3 | `GET /keys/{id}` — inspect key detail including usage count |
-| 3.4 | `DELETE /keys/{id}` — revoke key; subsequent auth attempts return 401 |
+| Story | Deliverable | Status |
+|-------|-------------|--------|
+| 3.1 | `POST /keys` — create key with label and component scope | ✅ |
+| 3.2 | `GET /keys` — list all keys with optional `?component=` filter | ✅ |
+| 3.3 | `GET /keys/{id}` — inspect key detail including usage count | ✅ |
+| 3.4 | `DELETE /keys/{id}` — revoke key; idempotent (204 if already revoked, 404 if never existed) | ✅ |
 
 **Success:** An operator can provision a new subscriber key, verify it works, revoke it, and confirm the revocation takes effect — all without touching the database directly.
 
 ---
 
-### Epic 4 — Promotion Pipeline
+### Epic 4 — Promotion Pipeline ✅
 
-**Goal:** Signed packages can be promoted from RustFS staging to the live repositories through a GitHub Actions workflow.
+**Goal:** Signed packages can be promoted from RustFS staging to the live repositories through GitHub Actions workflows.
 
-| Story | Deliverable |
-|-------|-------------|
-| 4.1 | RustFS staging bucket + `mc` init container |
-| 4.2 | RPM promotion: pull from staging, GPG sign, `createrepo_c` rebuild (serialised) |
-| 4.3 | DEB promotion: Aptly import, snapshot, publish, prune old snapshots |
-| 4.4 | OCI promotion: pull from staging, `cosign` sign, push to Zot |
+| Story | Deliverable | Status |
+|-------|-------------|--------|
+| 4.1 | RustFS staging bucket + `aws-cli` init container | ✅ |
+| 4.2 | RPM promotion: pull from staging, GPG sign, `createrepo_c` rebuild (serialised per component/OS) | ✅ |
+| 4.3 | DEB promotion: Aptly import, snapshot, publish, prune old snapshots | ✅ |
+| 4.4 | OCI promotion: pull from staging, `cosign` sign, push to Zot | ✅ |
 
-**Success:** A GHA workflow run results in a signed, installable package at the correct URL. Concurrent promotion runs for the same component/OS queue rather than corrupt each other.
+**Success:** A GHA `workflow_dispatch` run results in a signed, installable package at the correct URL. Concurrent promotion runs for the same component/OS queue rather than corrupt each other (concurrency group with `cancel-in-progress: false`).
 
 ---
 
-### Epic 5 — Package Delivery and Production Hardening
+### Epic 5 — Hardening & CI 🔄
 
-**Goal:** Subscribers can install and verify packages using standard tooling. The platform meets all reliability, security, and observability NFRs.
+**Goal:** The platform is verified with automated CI, a local development experience, and documented manual test procedures.
 
-**Deliverables:**
-- End-to-end subscriber install test (RPM, DEB, OCI)
-- GPG and cosign signature verification documented
-- `/status` health endpoint
-- Traefik Prometheus metrics endpoint
-- Auth service backup/restore procedure (SQLite)
-- Access log credential redaction verified
-- Aptly prune guard confirmed
-
-**Success criteria (from PRD):**
-- Zero support tickets for access failures at 3 months post-launch
-- Subscriber onboarding in ≤5 minutes
-- 99.9% monthly availability
-- forwardAuth latency <100ms (p99)
-- Package metadata endpoints <2s
+| Deliverable | Status |
+|-------------|--------|
+| `ci.yml` — auth unit tests + Docker image builds on every push/PR | ✅ |
+| `integration.yml` — stack smoke test on every push/PR | ✅ |
+| `build-aptly.yml` — multi-arch aptly image published to ghcr.io | ✅ |
+| Dependabot: Actions SHAs, Go modules, Docker images | ✅ |
+| `docker-compose.override.local.yml` — arm64 override (Apple Silicon) | ✅ |
+| `local-testing/verify.sh` — 12-check automated smoke test | ✅ |
+| Local development docs (README "Local Development" section) | ✅ |
+| Manual test plan | ✅ |
+| End-to-end subscriber install test (RPM, DEB, OCI) | ⬜ |
+| Production deployment runbook | ⬜ |
 
 ---
 
@@ -485,5 +513,15 @@ The project is structured as five epics, each delivering a vertically complete s
 |-----------------|-------|---------|
 | Functional Requirements | 34 | 34/34 ✅ |
 | Non-Functional Requirements | 17 | 17/17 ✅ |
-| Epics | 5 | 5/5 ✅ |
+| Epics | 5 | 4/5 ✅ (Epic 5 in progress) |
 | User Journeys | 5 | 5/5 ✅ |
+
+---
+
+## Testing
+
+| Resource | Purpose |
+|----------|---------|
+| [Manual Test Plan](Manual-Test-Plan) | Step-by-step guide to learn the stack and verify all scenarios: forwardAuth, scope enforcement, key lifecycle, metrics, log redaction, backup integrity |
+| `local-testing/verify.sh` | Automated 12-check smoke test (~60s) — run after stack startup to confirm all routes work |
+| `.github/workflows/integration.yml` | CI integration test — runs on every push and PR |
