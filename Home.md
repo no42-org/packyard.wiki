@@ -502,8 +502,49 @@ The project is structured as five epics, each delivering a vertically complete s
 | `local-testing/verify.sh` — 12-check automated smoke test | ✅ |
 | Local development docs (README "Local Development" section) | ✅ |
 | Manual test plan | ✅ |
+| Container hardening: `cap_drop: [ALL]`, `read_only: true`, `no-new-privileges` on all services | ✅ |
+| Promotion workflow hardening: immutable action SHA pins, concurrency guards, GPG placeholder guard, crane checksum verification | ✅ |
+| Replace `ssh-keyscan` with stored `SSH_KNOWN_HOST` secret in all promotion workflows | ✅ |
 | End-to-end subscriber install test (RPM, DEB, OCI) | ⬜ |
 | Production deployment runbook | ⬜ |
+
+#### GitHub Actions Secrets
+
+The promotion workflows require the following repository secrets (**Settings → Secrets and variables → Actions**):
+
+| Secret | Description |
+|--------|-------------|
+| `SSH_PRIVATE_KEY` | Private key for the `deploy` user on the production host |
+| `SSH_KNOWN_HOST` | Pre-verified host fingerprint — see below |
+| `HOST` | Hostname or IP of the production server |
+| `RUSTFS_ACCESS_KEY` | RustFS S3 access key (same as `.env`) |
+| `RUSTFS_SECRET_KEY` | RustFS S3 secret key (same as `.env`) |
+| `GPG_PRIVATE_KEY` | ASCII-armored GPG private key for RPM/DEB signing |
+| `GPG_KEY_ID` | Key ID or fingerprint (e.g. `ops@example.com`) |
+| `GPG_PASSPHRASE` | Passphrase protecting the GPG private key |
+| `COSIGN_PRIVATE_KEY` | cosign private key (`cosign.key` contents) |
+| `COSIGN_PASSWORD` | Passphrase protecting the cosign private key |
+
+**Obtaining `SSH_KNOWN_HOST`**
+
+The promotion workflows connect to the production host over SSH to publish signed artifacts. Rather than trusting whatever key the host presents at connection time (`ssh-keyscan` is vulnerable to MITM), the host fingerprint is pre-pinned as a repository secret.
+
+Run once from a trusted network:
+
+```bash
+ssh-keyscan -H pkg.example.com
+```
+
+Copy the output line (e.g. `|1|...|... ssh-ed25519 AAAA...`) into a new repository secret named `SSH_KNOWN_HOST`.
+
+Before adding it, verify the fingerprint matches what the server reports directly:
+
+```bash
+# On the production host
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+The fingerprint must match. If it does not, the network path is compromised — do not proceed.
 
 ---
 
