@@ -421,17 +421,33 @@ Expected: `after` = `before + 1`.
 
 ## 8. Log Redaction
 
-**What this teaches:** the auth service must never log credential values (security NFR). The `Authorization` header value is never logged at any level.
+**What this teaches:** the auth service must never log credential values (security NFR). Normal forwardAuth decisions — allow and deny — produce **no log line at all**. This is intentional: logging every auth call would be extremely noisy at production volume and risks leaking credential context. The only auth log entries you will ever see are warnings (`IncrementUsage` failure) and errors (store unavailable).
+
+Make a few requests, then inspect the logs:
 
 ```bash
 curl -u "subscriber:${MINION_KEY}" \
   http://localhost/rpm/minion/2025/el9-x86_64/ > /dev/null
 
+curl -u "subscriber:${MINION_KEY}" \
+  http://localhost/rpm/core/2025/el9-x86_64/ > /dev/null  # scope mismatch — denied
+
 docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
   logs --no-log-prefix auth | tail -20
 ```
 
-Expected: logs contain `key_id` (the ID, never the value). The raw `Authorization` header value and the subscriber username must not appear in any log line.
+Expected: **no new log lines** from those requests. The auth service only logs on warning or error paths.
+
+To verify the key value is never present anywhere in the logs:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
+  logs --no-log-prefix auth | grep -c "${MINION_KEY}"
+```
+
+Expected: `0` — the 64-char key value must not appear in any log line.
+
+`key_id` (the short UUID identifier, not the key value) appears only in warning logs if `IncrementUsage` fails — an error condition you will not see under normal operation.
 
 ---
 
