@@ -13,12 +13,12 @@ Stack running with the CI override (HTTP, no TLS required):
 
 ```bash
 # x86-64
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml up -d
+docker compose -f compose.yml -f compose.override.ci.yml up -d
 
 # Apple Silicon (arm64)
-docker compose -f docker-compose.yml \
-               -f docker-compose.override.ci.yml \
-               -f docker-compose.override.local.yml \
+docker compose -f compose.yml \
+               -f compose.override.ci.yml \
+               -f compose.override.local.yml \
                up -d
 ```
 
@@ -37,7 +37,7 @@ Tools needed: `docker`, `curl`, `jq`
 **What this teaches:** how to verify all services are running and what the health check endpoints look like.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml ps
+docker compose -f compose.yml -f compose.override.ci.yml ps
 ```
 
 Expected: all services show `running` or `healthy`. The `rustfs-init` service shows `exited (0)` — it is a one-shot init container that creates the staging bucket on first start.
@@ -432,7 +432,7 @@ curl -u "subscriber:${MINION_KEY}" \
 curl -u "subscriber:${MINION_KEY}" \
   http://localhost/rpm/core/2025/el9-x86_64/ > /dev/null    # scope mismatch — deny
 
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
+docker compose -f compose.yml -f compose.override.ci.yml \
   logs --no-log-prefix auth | tail -20
 ```
 
@@ -441,7 +441,7 @@ Expected: **no new log lines** from either request. Every deny path — bad cred
 Verify the key value never appears anywhere in the full log history:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
+docker compose -f compose.yml -f compose.override.ci.yml \
   logs --no-log-prefix auth | grep -c "${MINION_KEY}"
 ```
 
@@ -457,11 +457,11 @@ The `backup` container is Alpine-based (`keinos/sqlite3`) — it has `sh`, not b
 
 ```bash
 # Trigger on-demand backup
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
+docker compose -f compose.yml -f compose.override.ci.yml \
   exec backup /scripts/backup-keystore.sh
 
 # List backup files
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
+docker compose -f compose.yml -f compose.override.ci.yml \
   exec backup ls -lh /backup/
 ```
 
@@ -469,10 +469,10 @@ Expected: at least one file named `keystore-YYYYMMDD-HHMMSS.db`.
 
 ```bash
 # Verify integrity and row count
-LATEST=$(docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
+LATEST=$(docker compose -f compose.yml -f compose.override.ci.yml \
   exec backup ls -t /backup/ | head -1 | tr -d '\r')
 
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
+docker compose -f compose.yml -f compose.override.ci.yml \
   exec backup sqlite3 /backup/${LATEST} \
   "PRAGMA integrity_check; SELECT count(*) FROM subscription_key;"
 ```
@@ -492,7 +492,7 @@ curl -s -X DELETE "http://localhost:8080/api/v1/keys/${MINION_KEY}" \
 curl -s http://localhost:8080/api/v1/keys | jq '[.[] | select(.active)] | length'
 
 # Tear down (add -v to also remove volumes)
-docker compose -f docker-compose.yml -f docker-compose.override.ci.yml down
+docker compose -f compose.yml -f compose.override.ci.yml down
 ```
 
 ---
