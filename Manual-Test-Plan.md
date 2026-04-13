@@ -1,5 +1,3 @@
-# Manual Test Plan
-
 A hands-on walkthrough for learning how the stack works and verifying all key scenarios.
 Run each section in order — later sections depend on state created earlier.
 
