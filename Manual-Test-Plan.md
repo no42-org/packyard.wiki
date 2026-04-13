@@ -87,21 +87,25 @@ Expected: `401` — Traefik called `/auth`, auth rejected the missing credential
 
 ### 3.1 Create keys
 
+The `core` and `minion` keys are captured into shell variables because they are used throughout later sections — scope cross-checks (§5), revocation (§6), and metrics (§7). The `sentinel` key is created without capturing its ID: the only new thing to verify here is the full JSON response shape, so `jq .` is used instead of `jq -r '.id'`.
+
 ```bash
-# core key
+# core key — saved for §5 scope tests and §6 revocation
 CORE_KEY=$(curl -s -X POST http://localhost:8080/api/v1/keys \
   -H 'Content-Type: application/json' \
   -d '{"component": "core", "label": "test-core"}' | jq -r '.id')
 echo "core key: $CORE_KEY"
 
-# minion key
+# minion key — saved for §5 cross-scope tests and §7 metrics
 MINION_KEY=$(curl -s -X POST http://localhost:8080/api/v1/keys \
   -H 'Content-Type: application/json' \
   -d '{"component": "minion", "label": "test-minion"}' | jq -r '.id')
 echo "minion key: $MINION_KEY"
 ```
 
-Expected: 64-character hex strings. HTTP 201. Full response shape:
+Expected: 64-character hex strings. HTTP 201.
+
+The third call demonstrates the full response shape — no need to save the ID since no later step requires a sentinel-scoped key:
 
 ```bash
 curl -s -X POST http://localhost:8080/api/v1/keys \
