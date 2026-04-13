@@ -183,11 +183,11 @@ curl -u "subscriber:${EXPIRY_KEY}" \
 
 Expected: `200`.
 
-**To observe expiry without waiting an hour**, create a second key that expires in 5 seconds:
+**To observe expiry without waiting an hour**, create a second key that expires in 10 seconds:
 
 ```bash
-EXPIRY_SHORT=$(date -u -d '+5 seconds' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
-  || date -u -v+5S +%Y-%m-%dT%H:%M:%SZ)
+EXPIRY_SHORT=$(date -u -d '+10 seconds' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+  || date -u -v+10S +%Y-%m-%dT%H:%M:%SZ)
 
 SHORT_KEY=$(curl -s -X POST http://localhost:8080/api/v1/keys \
   -H 'Content-Type: application/json' \
@@ -199,7 +199,7 @@ curl -u "subscriber:${SHORT_KEY}" \
   -o /dev/null -w "before expiry: %{http_code}\n" \
   http://localhost/rpm/core/2025/el9-x86_64/
 
-sleep 6
+sleep 11
 
 # Rejected after expiry
 curl -u "subscriber:${SHORT_KEY}" \
