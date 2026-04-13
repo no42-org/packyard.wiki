@@ -239,7 +239,9 @@ curl -u "subscriber:${CORE_KEY}" \
   http://localhost/deb/core/2025/
 ```
 
-Expected: `200` (RPM — nginx serves empty directory). DEB: `200` or `404` — either means auth passed; `404` means no published content yet.
+Expected: RPM → `200` (nginx serves an empty directory listing). DEB → `200` or `404`.
+
+A `404` on the DEB path is **not an auth failure** — it means auth passed and Traefik forwarded the request to the `deb` nginx container, but nginx found no Aptly-published content at that path (no packages have been promoted yet). You can tell the difference by the response body: an auth rejection is a bare `401` with an **empty body** (the auth service never sends a body); a nginx 404 comes back with an HTML page and a `Server: nginx/...` header.
 
 ### 4.2 Wrong password — denied
 
