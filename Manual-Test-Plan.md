@@ -423,31 +423,29 @@ Expected: `after` = `before + 1`.
 
 **What this teaches:** the auth service must never log credential values (security NFR). Normal forwardAuth decisions — allow and deny — produce **no log line at all**. This is intentional: logging every auth call would be extremely noisy at production volume and risks leaking credential context. The only auth log entries you will ever see are warnings (`IncrementUsage` failure) and errors (store unavailable).
 
-Make a few requests, then inspect the logs:
+Make some requests — an allow and a scope-mismatch deny — then check the logs:
 
 ```bash
 curl -u "subscriber:${MINION_KEY}" \
-  http://localhost/rpm/minion/2025/el9-x86_64/ > /dev/null
+  http://localhost/rpm/minion/2025/el9-x86_64/ > /dev/null  # allow
 
 curl -u "subscriber:${MINION_KEY}" \
-  http://localhost/rpm/core/2025/el9-x86_64/ > /dev/null  # scope mismatch — denied
+  http://localhost/rpm/core/2025/el9-x86_64/ > /dev/null    # scope mismatch — deny
 
 docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
   logs --no-log-prefix auth | tail -20
 ```
 
-Expected: **no new log lines** from those requests. The auth service only logs on warning or error paths.
+Expected: **no new log lines** from either request. Every deny path — bad credentials, unknown key, revoked key, scope mismatch — returns 401 silently. There is no log entry that would even contain a `key_id` to redact on a denied request. The allow path is equally silent unless `IncrementUsage` fails (an error condition not seen under normal operation).
 
-To verify the key value is never present anywhere in the logs:
+Verify the key value never appears anywhere in the full log history:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
   logs --no-log-prefix auth | grep -c "${MINION_KEY}"
 ```
 
-Expected: `0` — the 64-char key value must not appear in any log line.
-
-`key_id` (the short UUID identifier, not the key value) appears only in warning logs if `IncrementUsage` fails — an error condition you will not see under normal operation.
+Expected: `0`.
 
 ---
 
