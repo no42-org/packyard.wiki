@@ -149,13 +149,65 @@ Expected: `404` with `{"code":"KEY_NOT_FOUND","message":"..."}`.
 
 ### 3.4 Key with expiry
 
+Generate an expiry timestamp 1 hour from now. The `date` command syntax differs between macOS (BSD) and Linux (GNU):
+
 ```bash
-curl -s -X POST http://localhost:8080/api/v1/keys \
-  -H 'Content-Type: application/json' \
-  -d '{"component": "core", "label": "expired-key", "expires_at": "2020-01-01T00:00:00Z"}' | jq .
+# macOS
+EXPIRY=$(date -u -v+1H +%Y-%m-%dT%H:%M:%SZ)
+
+# Linux
+EXPIRY=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
+
+# Portable — tries GNU date first, falls back to BSD
+EXPIRY=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+  || date -u -v+1H +%Y-%m-%dT%H:%M:%SZ)
+
+echo "expires: $EXPIRY"
 ```
 
-Note the `expires_at` in the response. Use the returned `id` as a password against a package route — expected `401` (store rejects expired keys).
+```bash
+EXPIRY_KEY=$(curl -s -X POST http://localhost:8080/api/v1/keys \
+  -H 'Content-Type: application/json' \
+  -d "{\"component\": \"core\", \"label\": \"expiry-test\", \"expires_at\": \"${EXPIRY}\"}" \
+  | jq -r '.id')
+echo "expiry key: $EXPIRY_KEY"
+```
+
+The key is valid for the next hour. Confirm it works now:
+
+```bash
+curl -u "subscriber:${EXPIRY_KEY}" \
+  -o /dev/null -w "%{http_code}\n" \
+  http://localhost/rpm/core/2025/el9-x86_64/
+```
+
+Expected: `200`.
+
+**To observe expiry without waiting an hour**, create a second key that expires in 5 seconds:
+
+```bash
+EXPIRY_SHORT=$(date -u -d '+5 seconds' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+  || date -u -v+5S +%Y-%m-%dT%H:%M:%SZ)
+
+SHORT_KEY=$(curl -s -X POST http://localhost:8080/api/v1/keys \
+  -H 'Content-Type: application/json' \
+  -d "{\"component\": \"core\", \"label\": \"short-expiry\", \"expires_at\": \"${EXPIRY_SHORT}\"}" \
+  | jq -r '.id')
+
+# Works immediately
+curl -u "subscriber:${SHORT_KEY}" \
+  -o /dev/null -w "before expiry: %{http_code}\n" \
+  http://localhost/rpm/core/2025/el9-x86_64/
+
+sleep 6
+
+# Rejected after expiry
+curl -u "subscriber:${SHORT_KEY}" \
+  -o /dev/null -w "after expiry:  %{http_code}\n" \
+  http://localhost/rpm/core/2025/el9-x86_64/
+```
+
+Expected: `before expiry: 200`, then `after expiry: 401`.
 
 ### 3.5 Invalid component on create
 
