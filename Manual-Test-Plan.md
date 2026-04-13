@@ -453,6 +453,8 @@ Expected: `0`.
 
 **What this teaches:** the `backup` service writes a daily `sqlite3 .backup` to the `auth-backup` volume. The backup is transaction-safe and integrity-checked.
 
+The `backup` container is Alpine-based (`keinos/sqlite3`) — it has `sh`, not bash. The script uses `#!/bin/sh` and is fully POSIX-compatible.
+
 ```bash
 # Trigger on-demand backup
 docker compose -f docker-compose.yml -f docker-compose.override.ci.yml \
